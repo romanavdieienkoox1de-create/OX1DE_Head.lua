@@ -1,0 +1,1230 @@
+<roblox version="4">
+  <Item class="ReplicatedStorage" referent="0">
+    <Properties>
+      <string name="Name">ReplicatedStorage</string>
+    </Properties>
+    <Item class="Folder" referent="1">
+      <Properties>
+        <string name="Name">OX1DE</string>
+      </Properties>
+      <Item class="ModuleScript" referent="2">
+        <Properties>
+          <string name="Name">Players</string>
+          <string name="Source"><![CDATA[local Characters = {}
+
+function Characters.alive(player)
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if humanoid and humanoid.Health > 0 and character:IsDescendantOf(workspace) then
+		return character, humanoid
+	end
+	return nil, nil
+end
+
+function Characters.opponent(viewer, target)
+	return viewer ~= target and viewer:GetAttribute("OX1DEEnabled") == true
+		and target:GetAttribute("OX1DEEnabled") == true
+		and (viewer.Neutral or target.Neutral or viewer.Team == nil or viewer.Team ~= target.Team)
+end
+
+local parts = {
+	Head = {"Head"},
+	Body = {"UpperTorso", "Torso", "HumanoidRootPart"},
+	Legs = {"LeftUpperLeg", "RightUpperLeg", "LeftLowerLeg", "RightLowerLeg", "Left Leg", "Right Leg"},
+}
+
+function Characters.targetParts(character, region)
+	local result = {}
+	for _, name in parts[region] do
+		local part = character:FindFirstChild(name)
+		if part and part:IsA("BasePart") then
+			table.insert(result, part)
+		end
+	end
+	return result
+end
+
+function Characters.rayParams(character)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = {character}
+	params.IgnoreWater = true
+	return params
+end
+
+return Characters
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="3">
+        <Properties>
+          <string name="Name">Settings</string>
+          <string name="Source"><![CDATA[local Settings = {}
+
+Settings.defaults = table.freeze({
+	Aim = false, Target = "Head", Hitbox = 0, Fov = true, Radius = 140,
+	Esp = false, Name = true, Distance = true, Box = true,
+	Skeleton = false, Outline = false, Health = true, Equipped = true,
+	Freecam = false, Speed = 36, AimKey = "E", CameraKey = "X", MenuKey = "RightShift",
+})
+
+Settings.ranges = {
+	Hitbox = {0, 10},
+	Radius = {30, 450},
+	Speed = {8, 160},
+}
+
+Settings.keys = {"AimKey", "CameraKey", "MenuKey"}
+local reserved = {W = true, A = true, S = true, D = true, Escape = true, Unknown = true,
+	LeftShift = true, Slash = true, Tab = true, Return = true, Space = true,
+	LeftControl = true, RightControl = true, Up = true, Down = true, Left = true, Right = true}
+local validKey = {}
+for _, item in Enum.KeyCode:GetEnumItems() do
+	if not reserved[item.Name] and item.Value < Enum.KeyCode.ButtonX.Value and #item.Name > 0 and item.Value ~= 0 then
+		validKey[item.Name] = true
+	end
+end
+
+function Settings.isKey(value)
+	return type(value) == "string" and validKey[value] == true
+end
+
+function Settings.clean(raw)
+	local result = table.clone(Settings.defaults)
+	if type(raw) ~= "table" then return result end
+	for name, default in pairs(Settings.defaults) do
+		local value = raw[name]
+		local range = Settings.ranges[name]
+		if range and type(value) == "number" and value == value then
+			result[name] = math.round(math.clamp(value, range[1], range[2]))
+		elseif type(default) == "boolean" and type(value) == "boolean" then
+			result[name] = value
+		end
+	end
+	if raw.Target == "Head" or raw.Target == "Body" or raw.Target == "Legs" then
+		result.Target = raw.Target
+	end
+	local used = {}
+	for _, name in Settings.keys do
+		local key = raw[name] or result[name]
+		if not Settings.isKey(key) or used[key] then return result end
+		used[key] = true
+	end
+	for _, name in Settings.keys do
+		result[name] = raw[name] or result[name]
+	end
+	return result
+end
+
+return Settings
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="ServerScriptService" referent="4">
+    <Properties>
+      <string name="Name">ServerScriptService</string>
+    </Properties>
+    <Item class="Script" referent="5">
+      <Properties>
+        <string name="Name">OX1DEServer</string>
+        <token name="RunContext">0</token>
+        <string name="Source"><![CDATA[local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local DataStoreService = game:GetService("DataStoreService")
+local Shared = ReplicatedStorage:WaitForChild("OX1DE")
+local Settings = require(Shared.Settings)
+local Config = require(script.Config)
+local Combat = require(script.Combat)
+
+local store = DataStoreService:GetDataStore(Config.DataStore)
+local sessions = {}
+
+local function register(player)
+	sessions[player] = {hitbox = 0, lastRequest = -math.huge, busy = false}
+	if Config.AutoEnroll then
+		local allowed = Config.AllowedUserIds == nil or table.find(Config.AllowedUserIds, player.UserId) ~= nil
+		player:SetAttribute("OX1DEEnabled", allowed)
+	end
+end
+
+Players.PlayerAdded:Connect(register)
+Players.PlayerRemoving:Connect(function(player)
+	sessions[player] = nil
+	Combat.clear(player)
+end)
+for _, player in Players:GetPlayers() do register(player) end
+
+local remotes = Instance.new("Folder")
+remotes.Name = "Remotes"
+
+local function remote(class, name)
+	local object = Instance.new(class)
+	object.Name = name
+	object.Parent = remotes
+	return object
+end
+
+local hitbox = remote("RemoteEvent", "Hitbox")
+hitbox.OnServerEvent:Connect(function(player, value)
+	local session = sessions[player]
+	if session and type(value) == "number" and value == value then
+		session.hitbox = math.round(math.clamp(value, 0, 10))
+	end
+end)
+
+local fire = remote("RemoteEvent", "Fire")
+fire.OnServerEvent:Connect(function(player, origin, direction)
+	local session = sessions[player]
+	if session then Combat.fire(player, session.hitbox, origin, direction) end
+end)
+
+local preferences = remote("RemoteFunction", "Preferences")
+preferences.OnServerInvoke = function(player, action, raw)
+	local session = sessions[player]
+	if not session or (action ~= "Load" and action ~= "Save") then
+		return false, "Недоступно"
+	end
+	local now = os.clock()
+	if session.busy or now - session.lastRequest < 2 then
+		return false, "Повторите через пару секунд"
+	end
+	session.busy = true
+	session.lastRequest = now
+	local key = "user_" .. player.UserId
+	local ok, result = pcall(function()
+		if action == "Load" then
+			local saved = store:GetAsync(key)
+			return saved and Settings.clean(saved)
+		end
+		local data = Settings.clean(raw)
+		store:UpdateAsync(key, function() return data end)
+		return data
+	end)
+	session.busy = false
+	if not ok then return false, "DataStore недоступен" end
+	if action == "Load" and not result then return false, "Сохранений пока нет" end
+	return true, result
+end
+
+remotes.Parent = Shared
+]]></string>
+      </Properties>
+      <Item class="ModuleScript" referent="6">
+        <Properties>
+          <string name="Name">Combat</string>
+          <string name="Source"><![CDATA[local Players = game:GetService("Players")
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("OX1DE")
+local Characters = require(Shared.Players)
+local Config = require(script.Parent.Config)
+
+local Combat = {}
+local lastShot = {}
+
+local function finiteVector(value)
+	return typeof(value) == "Vector3" and value.Magnitude < math.huge
+end
+
+-- Slab intersection in each body part's local coordinate system.
+local function boxEntry(part, origin, direction, expansion, limit)
+	local start = part.CFrame:PointToObjectSpace(origin)
+	local delta = part.CFrame:VectorToObjectSpace(direction)
+	local half = (part.Size + Vector3.one * expansion) / 2
+	local entry, exit = 0, limit
+	for _, axis in {"X", "Y", "Z"} do
+		local position, velocity, bound = start[axis], delta[axis], half[axis]
+		if math.abs(velocity) < 1e-7 then
+			if math.abs(position) > bound then return nil end
+		else
+			local first, second = (-bound - position) / velocity, (bound - position) / velocity
+			entry = math.max(entry, math.min(first, second))
+			exit = math.min(exit, math.max(first, second))
+			if exit < entry then return nil end
+		end
+	end
+	return entry
+end
+
+function Combat.clear(player)
+	lastShot[player] = nil
+end
+
+function Combat.fire(player, expansion, origin, direction)
+	if not finiteVector(origin) or not finiteVector(direction) or direction.Magnitude < 0.99
+		or direction.Magnitude > 1.01 or player:GetAttribute("OX1DEEnabled") ~= true then return end
+	local character = Characters.alive(player)
+	if not character then return end
+	local tool, head = character:FindFirstChild("OX1DE Trainer"), character:FindFirstChild("Head")
+	if not tool or not tool:IsA("Tool") or not head or not head:IsA("BasePart") then return end
+	local offset = origin - head.Position
+	if offset.Magnitude > Config.MaxCameraOriginDistance then return end
+	local now = os.clock()
+	if now - (lastShot[player] or -math.huge) < Config.FireInterval then return end
+	lastShot[player] = now
+
+	direction = direction.Unit
+	local params = Characters.rayParams(character)
+	if offset.Magnitude > 0.05 and workspace:Raycast(head.Position, offset, params) then return end
+	local hit = workspace:Raycast(origin, direction * Config.Range, params)
+	local closest = hit and hit.Distance or Config.Range
+	local hitCharacter = hit and hit.Instance:FindFirstAncestorOfClass("Model")
+	local hitPlayer = hitCharacter and Players:GetPlayerFromCharacter(hitCharacter)
+	local victim
+	if hitPlayer and Characters.opponent(player, hitPlayer) then
+		local _, humanoid = Characters.alive(hitPlayer)
+		victim = humanoid
+	end
+	if expansion > 0 then
+		for _, target in Players:GetPlayers() do
+			if not Characters.opponent(player, target) then continue end
+			local model, humanoid = Characters.alive(target)
+			if not model then continue end
+			for _, part in model:GetChildren() do
+				if not part:IsA("BasePart") or part.Name == "HumanoidRootPart" then continue end
+				local entry = boxEntry(part, origin, direction, expansion, closest)
+				if entry and entry < closest then
+					local obstruction = workspace:Raycast(head.Position, part.Position - head.Position, params)
+					if not obstruction or obstruction.Instance:IsDescendantOf(model) then
+						closest, victim = entry, humanoid
+					end
+				end
+			end
+		end
+	end
+	if victim then victim:TakeDamage(Config.Damage) end
+end
+
+return Combat
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="7">
+        <Properties>
+          <string name="Name">Config</string>
+          <string name="Source"><![CDATA[return {
+	-- Disable automatic enrollment to integrate with an existing round controller.
+	AutoEnroll = true,
+	-- When present, this list restricts automatic enrollment to these user IDs.
+	AllowedUserIds = nil,
+	Damage = 20,
+	FireInterval = 0.25,
+	Range = 350,
+	MaxCameraOriginDistance = 18,
+	DataStore = "OX1DE_Settings_v1",
+}
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="StarterPack" referent="8">
+    <Properties>
+      <string name="Name">StarterPack</string>
+    </Properties>
+    <Item class="Tool" referent="9">
+      <Properties>
+        <string name="Name">OX1DE Trainer</string>
+        <bool name="CanBeDropped">false</bool>
+        <bool name="NeedsPivotMigration">false</bool>
+        <bool name="RequiresHandle">false</bool>
+        <string name="ToolTip">OX1DE training hitscan</string>
+      </Properties>
+      <Item class="LocalScript" referent="10">
+        <Properties>
+          <string name="Name">Trainer</string>
+          <string name="Source"><![CDATA[local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local fire = ReplicatedStorage:WaitForChild("OX1DE"):WaitForChild("Remotes"):WaitForChild("Fire")
+
+script.Parent.Activated:Connect(function()
+	local camera = workspace.CurrentCamera
+	if not camera or camera.CameraType == Enum.CameraType.Scriptable then return end
+	local center = camera.ViewportSize / 2
+	local ray = camera:ViewportPointToRay(center.X, center.Y)
+	fire:FireServer(camera.CFrame.Position, ray.Direction)
+end)
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="StarterPlayer" referent="11">
+    <Properties>
+      <string name="Name">StarterPlayer</string>
+      <float name="CameraMaxZoomDistance">12</float>
+    </Properties>
+    <Item class="StarterPlayerScripts" referent="12">
+      <Properties>
+        <string name="Name">StarterPlayerScripts</string>
+      </Properties>
+      <Item class="LocalScript" referent="13">
+        <Properties>
+          <string name="Name">OX1DEClient</string>
+          <string name="Source"><![CDATA[local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Input = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Shared = ReplicatedStorage:WaitForChild("OX1DE")
+local Settings = require(Shared.Settings)
+local Aim = require(script.Aim)
+local Esp = require(script.Esp)
+local Camera = require(script.Camera)
+local Menu = require(script.Menu)
+local player = Players.LocalPlayer
+
+local remotes = Shared:WaitForChild("Remotes")
+local hitbox = remotes:WaitForChild("Hitbox")
+local preferences = remotes:WaitForChild("Preferences")
+local settings = Settings.clean()
+local busy = false
+local revision = 0
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "OX1DE_HUB"
+gui.ResetOnSpawn = false
+gui.ScreenInsets = Enum.ScreenInsets.None
+gui.ClipToDeviceSafeArea = false
+gui.DisplayOrder = 20
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local overlay = Instance.new("Frame")
+overlay.Name = "Overlays"
+overlay.BackgroundTransparency = 1
+overlay.Size = UDim2.fromScale(1, 1)
+overlay.Parent = gui
+
+local fov = Instance.new("Frame")
+fov.Name = "FOV"
+fov.BackgroundTransparency = 1
+fov.Position = UDim2.fromScale(0.5, 0.5)
+fov.AnchorPoint = Vector2.new(0.5, 0.5)
+fov.Visible = false
+fov.Parent = overlay
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0.5, 0)
+corner.Parent = fov
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(255, 48, 48)
+stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+stroke.Thickness = 2
+stroke.Parent = fov
+
+local menu
+local function refresh()
+	local diameter = settings.Radius * 2
+	fov.Size = UDim2.fromOffset(diameter, diameter)
+	menu:refresh()
+end
+
+local function replace(data)
+	revision += 1
+	for name, value in pairs(data) do settings[name] = value end
+	hitbox:FireServer(settings.Hitbox)
+	refresh()
+end
+
+local function change(name, value)
+	if settings[name] == value then return end
+	settings[name] = value
+	revision += 1
+	if name == "Hitbox" then hitbox:FireServer(value) end
+	refresh()
+end
+
+local function request(action)
+	if busy then return end
+	busy = true
+	local requestedRevision = revision
+	menu:message(action == "Load" and "Загрузка…" or "Сохранение…")
+	local ok, success, result = pcall(function()
+		return preferences:InvokeServer(action, action == "Save" and table.clone(settings) or nil)
+	end)
+	busy = false
+	if not ok or not success then
+		menu:message(ok and result or "Сервер недоступен")
+		return
+	end
+	if action == "Load" then
+		if requestedRevision ~= revision then
+			menu:message("Настройки изменились во время загрузки. Повторите загрузку")
+			return
+		end
+		replace(Settings.clean(result))
+	end
+	menu:message(action == "Load" and "Настройки загружены" or "Настройки сохранены")
+end
+
+menu = Menu.new(gui, settings, {change = change})
+menu:toggle("Combat", "AIM", "Aim")
+menu:choices("Combat", "Target Part", "Target", {"Head", "Body", "Legs"})
+menu:slider("Combat", "Hitbox", "Hitbox", Settings.ranges.Hitbox)
+menu:toggle("Combat", "FOV", "Fov")
+menu:slider("Combat", "Радиус FOV", "Radius", Settings.ranges.Radius)
+menu:toggle("ESP", "Player ESP", "Esp")
+for _, key in {"Name", "Distance", "Box", "Skeleton", "Outline", "Health"} do
+	menu:toggle("ESP", key .. " ESP", key)
+end
+menu:toggle("ESP", "Предмет в руках", "Equipped")
+menu:toggle("Camera", "Free Camera", "Freecam")
+menu:slider("Camera", "Скорость камеры", "Speed", Settings.ranges.Speed)
+menu:key("AIM", "AimKey")
+menu:key("Free Camera", "CameraKey")
+menu:key("Меню", "MenuKey")
+menu:action("Сохранить настройки", function() request("Save") end)
+menu:action("Загрузить настройки", function() request("Load") end)
+menu:action("Выключить все функции", function()
+	local data = table.clone(settings)
+	for name, value in pairs(data) do
+		if type(value) == "boolean" then data[name] = false end
+	end
+	data.Hitbox = 0
+	replace(data)
+	menu:message("Все функции выключены")
+end)
+menu:action("Сбросить настройки", function()
+	replace(Settings.clean())
+	menu:message("Настройки по умолчанию восстановлены")
+end)
+
+Input.InputBegan:Connect(function(input, processed)
+	if input.UserInputType ~= Enum.UserInputType.Keyboard or Input:GetFocusedTextBox()
+		or player:GetAttribute("OX1DEEnabled") ~= true then return end
+	local key = input.KeyCode.Name
+	if menu.capture then
+		if key ~= "Escape" then
+			if not Settings.isKey(key) then menu:message("Эта клавиша зарезервирована") return end
+			for _, name in Settings.keys do
+				if name ~= menu.capture and settings[name] == key then
+					menu:message("Клавиша уже назначена")
+					return
+				end
+			end
+			change(menu.capture, key)
+		end
+		menu.capture = nil
+		menu:message("")
+		menu:refresh()
+		return
+	end
+	if processed then return end
+	if key == settings.MenuKey then
+		menu:setOpen(not menu.open)
+	elseif key == settings.AimKey then
+		change("Aim", not settings.Aim)
+	elseif key == settings.CameraKey then
+		change("Freecam", not settings.Freecam)
+		if settings.Freecam and menu.open then menu:setOpen(false) end
+	end
+end)
+
+player:GetAttributeChangedSignal("OX1DEEnabled"):Connect(function()
+	if player:GetAttribute("OX1DEEnabled") ~= true then
+		menu:setOpen(false)
+		Camera.stop()
+	end
+end)
+
+refresh()
+RunService:BindToRenderStep("OX1DE_Render", Enum.RenderPriority.Camera.Value + 1, function(delta)
+	local camera = workspace.CurrentCamera
+	local allowed = player:GetAttribute("OX1DEEnabled") == true
+	Camera.step(camera, allowed and settings.Freecam, settings.Speed, delta, menu.open)
+	fov.Visible = allowed and camera ~= nil and settings.Fov and not settings.Freecam
+	if not camera then return end
+	if allowed and settings.Aim and not menu.open and not settings.Freecam
+		and camera.CameraType ~= Enum.CameraType.Scriptable then
+		Aim.step(camera, settings)
+	end
+	Esp.step(overlay, camera, settings)
+end)
+]]></string>
+        </Properties>
+        <Item class="ModuleScript" referent="14">
+          <Properties>
+            <string name="Name">Aim</string>
+            <string name="Source"><![CDATA[local Players = game:GetService("Players")
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("OX1DE")
+local Characters = require(Shared.Players)
+local Aim = {}
+
+function Aim.step(camera, settings)
+	local viewer = Players.LocalPlayer
+	local character = Characters.alive(viewer)
+	if not character then return end
+	local center = camera.ViewportSize / 2
+	local origin = camera.CFrame.Position
+	local bestDistance = settings.Radius
+	local bestPart
+	local params = Characters.rayParams(character)
+
+	for _, player in Players:GetPlayers() do
+		if not Characters.opponent(viewer, player) then continue end
+		local target = Characters.alive(player)
+		if not target then continue end
+		for _, part in Characters.targetParts(target, settings.Target) do
+			local projected, visible = camera:WorldToViewportPoint(part.Position)
+			if not visible or projected.Z <= 0 then continue end
+			local distance = (Vector2.new(projected.X, projected.Y) - center).Magnitude
+			if distance >= bestDistance then continue end
+			local hit = workspace:Raycast(origin, part.Position - origin, params)
+			if not hit or hit.Instance:IsDescendantOf(target) then
+				bestDistance, bestPart = distance, part
+			end
+		end
+	end
+
+	if bestPart and (bestPart.Position - origin).Magnitude > 0.001 then
+		camera.CFrame = CFrame.lookAt(origin, bestPart.Position)
+	end
+end
+
+return Aim
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="15">
+          <Properties>
+            <string name="Name">Camera</string>
+            <string name="Source"><![CDATA[local ContextActionService = game:GetService("ContextActionService")
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local Camera = {}
+local action = "OX1DE_FreecamMovement"
+local held = {}
+local original, activeCamera, position, yaw, pitch
+local rotating = false
+
+function Camera.stop()
+	if not activeCamera then return end
+	activeCamera.CFrame = original.cframe
+	activeCamera.Focus = original.focus
+	local subject = original.subject
+	local character = Players.LocalPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if original.localHumanoid and humanoid then subject = humanoid end
+	if subject and subject.Parent then activeCamera.CameraSubject = subject end
+	activeCamera.CameraType = original.type
+	UserInputService.MouseBehavior = original.mouse
+	ContextActionService:UnbindAction(action)
+	table.clear(held)
+	rotating = false
+	activeCamera, original = nil, nil
+end
+
+local function start(camera)
+	local subject = camera.CameraSubject
+	local character = Players.LocalPlayer.Character
+	original = {type = camera.CameraType, cframe = camera.CFrame, focus = camera.Focus,
+		subject = subject, mouse = UserInputService.MouseBehavior,
+		localHumanoid = subject and character and subject:IsDescendantOf(character)}
+	activeCamera = camera
+	position = camera.CFrame.Position
+	pitch, yaw = camera.CFrame:ToOrientation()
+	camera.CameraType = Enum.CameraType.Scriptable
+	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	ContextActionService:BindActionAtPriority(action, function(_, state, input)
+		held[input.KeyCode] = state == Enum.UserInputState.Begin or state == Enum.UserInputState.Change
+		return Enum.ContextActionResult.Sink
+	end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D)
+end
+
+UserInputService.WindowFocusReleased:Connect(function()
+	table.clear(held)
+	if rotating then UserInputService.MouseBehavior = Enum.MouseBehavior.Default end
+	rotating = false
+end)
+
+function Camera.step(camera, enabled, speed, delta, menuOpen)
+	if activeCamera and (activeCamera ~= camera or not enabled) then Camera.stop() end
+	if not enabled or not camera then return end
+	if not activeCamera then start(camera) end
+
+	local rotate = not menuOpen and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+	if rotate ~= rotating then
+		UserInputService.MouseBehavior = rotate and Enum.MouseBehavior.LockCurrentPosition or Enum.MouseBehavior.Default
+		rotating = rotate
+	end
+	if rotate then
+		local mouse = UserInputService:GetMouseDelta()
+		yaw -= mouse.X * 0.003
+		pitch = math.clamp(pitch - mouse.Y * 0.003, -1.55, 1.55)
+	end
+	local rotation = CFrame.fromOrientation(pitch, yaw, 0)
+	if not menuOpen and not UserInputService:GetFocusedTextBox() then
+		local x = (held[Enum.KeyCode.D] and 1 or 0) - (held[Enum.KeyCode.A] and 1 or 0)
+		local z = (held[Enum.KeyCode.S] and 1 or 0) - (held[Enum.KeyCode.W] and 1 or 0)
+		local motion = Vector3.new(x, 0, z)
+		if motion.Magnitude > 0 then
+			position += rotation:VectorToWorldSpace(motion.Unit) * speed * math.min(delta, 0.1)
+		end
+	end
+	camera.CFrame = CFrame.new(position) * rotation
+	camera.Focus = camera.CFrame * CFrame.new(0, 0, -12)
+end
+
+return Camera
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="16">
+          <Properties>
+            <string name="Name">Esp</string>
+            <string name="Source"><![CDATA[local Players = game:GetService("Players")
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("OX1DE")
+local Characters = require(Shared.Players)
+
+local Esp = {}
+local entries = {}
+local rigLinks = {
+	{"Head", "UpperTorso"}, {"UpperTorso", "LowerTorso"},
+	{"UpperTorso", "LeftUpperArm"}, {"LeftUpperArm", "LeftLowerArm"}, {"LeftLowerArm", "LeftHand"},
+	{"UpperTorso", "RightUpperArm"}, {"RightUpperArm", "RightLowerArm"}, {"RightLowerArm", "RightHand"},
+	{"LowerTorso", "LeftUpperLeg"}, {"LeftUpperLeg", "LeftLowerLeg"}, {"LeftLowerLeg", "LeftFoot"},
+	{"LowerTorso", "RightUpperLeg"}, {"RightUpperLeg", "RightLowerLeg"}, {"RightLowerLeg", "RightFoot"},
+	{"Head", "Torso"}, {"Torso", "Left Arm"}, {"Torso", "Right Arm"},
+	{"Torso", "Left Leg"}, {"Torso", "Right Leg"},
+}
+local white = Color3.fromRGB(244, 244, 244)
+local corners = {-1, 1}
+
+local function frame(parent, color)
+	local object = Instance.new("Frame")
+	object.BorderSizePixel = 0
+	object.BackgroundColor3 = color
+	object.Parent = parent
+	return object
+end
+
+local function label(parent)
+	local object = Instance.new("TextLabel")
+	object.BackgroundTransparency = 1
+	object.Size = UDim2.fromOffset(200, 17)
+	object.AnchorPoint = Vector2.new(0.5, 0)
+	object.Font = Enum.Font.GothamMedium
+	object.TextSize = 13
+	object.TextColor3 = white
+	object.TextStrokeTransparency = 0.25
+	object.Parent = parent
+	return object
+end
+
+local function create(parent, character)
+	local root = frame(parent, white)
+	root.Size = UDim2.fromScale(1, 1)
+	root.BackgroundTransparency = 1
+	local box = frame(root, white)
+	box.BackgroundTransparency = 1
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = white
+	stroke.Parent = box
+	local bar = frame(root, Color3.fromRGB(24, 24, 24))
+	local fill = frame(bar, white)
+	fill.AnchorPoint = Vector2.new(0, 1)
+	fill.Position = UDim2.fromScale(0, 1)
+	local outline = Instance.new("Highlight")
+	outline.Adornee = character
+	outline.FillTransparency = 1
+	outline.OutlineColor = white
+	outline.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	outline.Parent = root
+	local item = frame(root, white)
+	item.BackgroundTransparency = 1
+	item.AnchorPoint = Vector2.new(0.5, 0)
+	item.Size = UDim2.fromOffset(220, 18)
+	local layout = Instance.new("UIListLayout")
+	layout.FillDirection = Enum.FillDirection.Horizontal
+	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	layout.VerticalAlignment = Enum.VerticalAlignment.Center
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Padding = UDim.new(0, 4)
+	layout.Parent = item
+	local icon = Instance.new("ImageLabel")
+	icon.Size = UDim2.fromOffset(17, 17)
+	icon.BackgroundTransparency = 1
+	icon.ScaleType = Enum.ScaleType.Fit
+	icon.Parent = item
+	local itemName = label(item)
+	itemName.AutomaticSize = Enum.AutomaticSize.X
+	itemName.Size = UDim2.fromOffset(0, 17)
+	itemName.LayoutOrder = 1
+	item.Visible = false
+	return {root = root, character = character, box = box, name = label(root),
+		distance = label(root), bar = bar, fill = fill, outline = outline, lines = {}, item = item, icon = icon, itemName = itemName}
+end
+
+local function bounds(camera, model)
+	local minimum = Vector2.new(math.huge, math.huge)
+	local maximum = -minimum
+	local found = false
+	for _, part in model:GetChildren() do
+		if not part:IsA("BasePart") or part.Name == "HumanoidRootPart" then continue end
+		local half = part.Size * 0.5
+		for _, x in corners do
+			for _, y in corners do
+				for _, z in corners do
+					local point = camera:WorldToViewportPoint(part.CFrame * (Vector3.new(x, y, z) * half))
+					if point.Z <= 0.05 then return nil end
+					minimum = Vector2.new(math.min(minimum.X, point.X), math.min(minimum.Y, point.Y))
+					maximum = Vector2.new(math.max(maximum.X, point.X), math.max(maximum.Y, point.Y))
+					found = true
+				end
+			end
+		end
+	end
+	local viewport = camera.ViewportSize
+	if found and maximum.X >= 0 and maximum.Y >= 0 and minimum.X <= viewport.X and minimum.Y <= viewport.Y then
+		return minimum, maximum
+	end
+	return nil
+end
+
+local function skeleton(entry, camera, enabled)
+	local used = 0
+	if enabled then
+		for _, link in rigLinks do
+			local first = entry.character:FindFirstChild(link[1])
+			local second = entry.character:FindFirstChild(link[2])
+			if not first or not second or not first:IsA("BasePart") or not second:IsA("BasePart") then continue end
+			local a = camera:WorldToViewportPoint(first.Position)
+			local b = camera:WorldToViewportPoint(second.Position)
+			if a.Z <= 0 or b.Z <= 0 then continue end
+			local direction = Vector2.new(b.X - a.X, b.Y - a.Y)
+			used += 1
+			local line = entry.lines[used]
+			if not line then
+				line = frame(entry.root, white)
+				line.AnchorPoint = Vector2.new(0.5, 0.5)
+				entry.lines[used] = line
+			end
+			line.Position = UDim2.fromOffset((a.X + b.X) / 2, (a.Y + b.Y) / 2)
+			line.Size = UDim2.fromOffset(direction.Magnitude, 1)
+			line.Rotation = math.deg(math.atan2(direction.Y, direction.X))
+			line.Visible = true
+		end
+	end
+	for index = used + 1, #entry.lines do entry.lines[index].Visible = false end
+end
+
+local function equipped(entry, settings, middle, bottom)
+	local character = entry.character
+	local tool = settings.Equipped and character:FindFirstChildOfClass("Tool")
+	local name, texture
+	if settings.Equipped then
+		local source = tool or character
+		name = source:GetAttribute("OX1DEItemName")
+		if type(name) ~= "string" or name == "" then name = tool and tool.Name end
+		texture = source:GetAttribute("OX1DEItemIcon")
+		if type(texture) ~= "string" or texture == "" then texture = tool and tool.TextureId end
+	end
+	entry.item.Visible = type(name) == "string" and name ~= ""
+	if not entry.item.Visible then return end
+	entry.item.Position = UDim2.fromOffset(middle, bottom + (settings.Distance and 20 or 2))
+	entry.itemName.Text = name
+	entry.icon.Visible = type(texture) == "string" and texture ~= ""
+	entry.icon.Image = entry.icon.Visible and texture or ""
+end
+
+local function remove(player)
+	local entry = entries[player]
+	if entry then
+		entry.root:Destroy()
+		entries[player] = nil
+	end
+end
+
+function Esp.step(parent, camera, settings)
+	local viewer = Players.LocalPlayer
+	local ownCharacter = Characters.alive(viewer)
+	local ownRoot = ownCharacter and ownCharacter:FindFirstChild("HumanoidRootPart")
+	local active = {}
+
+	if settings.Esp then
+		for _, player in Players:GetPlayers() do
+			if not Characters.opponent(viewer, player) then continue end
+			local character, humanoid = Characters.alive(player)
+			if not character then continue end
+			active[player] = true
+			local entry = entries[player]
+			if entry and entry.character ~= character then
+				remove(player)
+				entry = nil
+			end
+			if not entry then
+				entry = create(parent, character)
+				entries[player] = entry
+			end
+			entry.outline.Enabled = settings.Outline
+			local minimum, maximum = bounds(camera, character)
+			entry.root.Visible = minimum ~= nil
+			if not minimum then continue end
+			local size = maximum - minimum
+			local middle = (minimum.X + maximum.X) / 2
+			entry.box.Position = UDim2.fromOffset(minimum.X, minimum.Y)
+			entry.box.Size = UDim2.fromOffset(size.X, size.Y)
+			entry.box.Visible = settings.Box
+			entry.name.Position = UDim2.fromOffset(middle, minimum.Y - 20)
+			entry.name.Text = player.Name
+			entry.name.Visible = settings.Name
+			entry.distance.Position = UDim2.fromOffset(middle, maximum.Y + 2)
+			local targetPosition = character:GetPivot().Position
+			local reference = ownRoot and ownRoot.Position or camera.CFrame.Position
+			entry.distance.Text = string.format("%.0f studs", (reference - targetPosition).Magnitude)
+			entry.distance.Visible = settings.Distance
+			entry.bar.Position = UDim2.fromOffset(minimum.X - 7, minimum.Y)
+			entry.bar.Size = UDim2.fromOffset(4, size.Y)
+			entry.fill.Size = UDim2.fromScale(1, math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1))
+			entry.bar.Visible = settings.Health
+			equipped(entry, settings, middle, maximum.Y)
+			skeleton(entry, camera, settings.Skeleton)
+		end
+	end
+	for player in entries do
+		if not active[player] then remove(player) end
+	end
+end
+
+return Esp
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="17">
+          <Properties>
+            <string name="Name">Menu</string>
+            <string name="Source"><![CDATA[local TweenService = game:GetService("TweenService")
+local Input = game:GetService("UserInputService")
+local Menu = {}
+Menu.__index = Menu
+
+local palette = {
+	panel = Color3.fromRGB(17, 17, 17), surface = Color3.fromRGB(29, 29, 29),
+	border = Color3.fromRGB(62, 62, 62), white = Color3.fromRGB(245, 245, 245),
+	gray = Color3.fromRGB(174, 174, 174), black = Color3.fromRGB(17, 17, 17),
+}
+
+local function make(class, parent, properties)
+	local instance = Instance.new(class)
+	for key, value in properties do instance[key] = value end
+	instance.Parent = parent
+	return instance
+end
+
+local function round(parent, radius)
+	make("UICorner", parent, {CornerRadius = UDim.new(0, radius)})
+end
+
+local function animate(object, properties)
+	return TweenService:Create(object, TweenInfo.new(0.16, Enum.EasingStyle.Quad), properties)
+end
+
+local function label(parent, text, size, position, textSize)
+	return make("TextLabel", parent, {Text = text, Size = size, Position = position,
+		BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = textSize or 14,
+		TextColor3 = palette.white, TextXAlignment = Enum.TextXAlignment.Left})
+end
+
+local function button(parent, caption, size, position)
+	local item = make("TextButton", parent, {Text = caption, Size = size, Position = position,
+		BackgroundColor3 = palette.surface, BorderSizePixel = 0, TextColor3 = palette.white,
+		Font = Enum.Font.GothamMedium, TextSize = 13})
+	round(item, 7)
+	return item
+end
+
+local function pointer(input)
+	return input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch
+end
+
+local function moved(input, started)
+	return input == started or (started.UserInputType == Enum.UserInputType.MouseButton1
+		and input.UserInputType == Enum.UserInputType.MouseMovement)
+end
+
+function Menu.new(gui, settings, callbacks)
+	local self = setmetatable({settings = settings, callbacks = callbacks,
+		renderers = {}, pages = {}, tabs = {}, open = false}, Menu)
+	local window = make("CanvasGroup", gui, {Name = "Menu", AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(470, 450),
+		BackgroundColor3 = palette.panel, GroupTransparency = 1, Visible = false, ZIndex = 5})
+	self.window = window
+	round(window, 16)
+	make("UIStroke", window, {Color = palette.border, Thickness = 1})
+	local scale = make("UIScale", window, {})
+	local function fit()
+		local size = gui.AbsoluteSize
+		scale.Scale = math.clamp(math.min((size.X - 18) / 470, (size.Y - 18) / 450), 0.35, 1)
+		window.Position = UDim2.fromScale(0.5, 0.5)
+	end
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+	fit()
+
+	local header = make("Frame", window, {Active = true, Size = UDim2.new(1, 0, 0, 60),
+		BackgroundTransparency = 1})
+	local title = label(header, "OX1DE HUB", UDim2.fromOffset(140, 28), UDim2.fromOffset(17, 14), 22)
+	title.Font = Enum.Font.GothamBold
+	self.summary = label(header, "", UDim2.fromOffset(248, 28), UDim2.fromOffset(164, 14), 12)
+	self.summary.TextColor3 = palette.gray
+	self.summary.TextXAlignment = Enum.TextXAlignment.Right
+	button(header, "×", UDim2.fromOffset(32, 30), UDim2.fromOffset(423, 13)).Activated:Connect(function()
+		self:setOpen(false)
+	end)
+
+	local dragging, start, initial
+	header.InputBegan:Connect(function(input)
+		if pointer(input) then dragging, start, initial = input, input.Position, window.AbsolutePosition end
+	end)
+	Input.InputChanged:Connect(function(input)
+		if not dragging or not moved(input, dragging) then return end
+		local delta = input.Position - start
+		local half = window.AbsoluteSize / 2
+		local size = gui.AbsoluteSize
+		local center = initial + half + Vector2.new(delta.X, delta.Y)
+		window.Position = UDim2.fromOffset(
+			math.clamp(center.X, half.X, math.max(half.X, size.X - half.X)),
+			math.clamp(center.Y, half.Y, math.max(half.Y, size.Y - half.Y)))
+	end)
+	Input.InputEnded:Connect(function(input)
+		if input == dragging then dragging = nil end
+	end)
+
+	for index, name in {"Combat", "ESP", "Camera", "Settings"} do
+		local tab = button(window, name, UDim2.fromOffset(103, 33), UDim2.fromOffset(17 + (index - 1) * 111, 60))
+		self.tabs[name] = tab
+		tab.Activated:Connect(function() self:select(name) end)
+		local page = make("ScrollingFrame", window, {Size = UDim2.fromOffset(436, 286),
+			Position = UDim2.fromOffset(17, 105), Visible = false, BackgroundTransparency = 1,
+			BorderSizePixel = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+			ScrollBarThickness = 3, ScrollBarImageColor3 = palette.gray})
+		make("UIListLayout", page, {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder})
+		self.pages[name] = page
+	end
+	self.status = label(window, "", UDim2.fromOffset(435, 22), UDim2.fromOffset(17, 410), 12)
+	self.status.TextColor3 = palette.gray
+	self:select("Combat")
+	return self
+end
+
+function Menu:select(name)
+	for pageName, page in self.pages do
+		local selected = pageName == name
+		page.Visible = selected
+		local tab = self.tabs[pageName]
+		tab.TextColor3 = selected and palette.black or palette.white
+		animate(tab, {BackgroundColor3 = selected and palette.white or palette.surface}):Play()
+	end
+end
+
+function Menu:setOpen(open)
+	self.open = open
+	self.capture = nil
+	if self.animation then self.animation:Cancel() end
+	if open then self.window.Visible = true end
+	local animation = animate(self.window, {GroupTransparency = open and 0 or 1})
+	self.animation = animation
+	animation.Completed:Once(function(state)
+		if state == Enum.PlaybackState.Completed and not self.open then self.window.Visible = false end
+	end)
+	animation:Play()
+	self:refresh()
+end
+
+function Menu:message(value)
+	self.status.Text = value
+end
+
+function Menu:refresh()
+	for _, render in self.renderers do render() end
+	local active = {}
+	for _, name in {"Aim", "Esp", "Freecam", "Fov"} do
+		if self.settings[name] then
+			table.insert(active, ({Aim = "AIM", Esp = "ESP", Freecam = "Free Camera", Fov = "FOV"})[name])
+		end
+	end
+	if self.settings.Hitbox > 0 then table.insert(active, "Hitbox " .. self.settings.Hitbox) end
+	self.summary.Text = #active > 0 and table.concat(active, " · ") or "Всё выключено"
+end
+
+function Menu:row(page, title, height)
+	local parent = self.pages[page]
+	local row = make("Frame", parent, {Size = UDim2.new(1, -8, 0, height or 35),
+		BackgroundColor3 = palette.surface, BorderSizePixel = 0, LayoutOrder = #parent:GetChildren()})
+	round(row, 8)
+	if title then label(row, title, UDim2.new(0.52, -12, 1, 0), UDim2.fromOffset(11, 0)) end
+	return row
+end
+
+function Menu:toggle(page, title, key)
+	local row = self:row(page, title)
+	local control = button(row, "", UDim2.fromOffset(43, 22), UDim2.new(1, -53, 0.5, -11))
+	round(control, 99)
+	local knob = make("Frame", control, {Size = UDim2.fromOffset(16, 16),
+		Position = UDim2.fromOffset(3, 3), BackgroundColor3 = palette.white, BorderSizePixel = 0})
+	round(knob, 99)
+	local last
+	table.insert(self.renderers, function()
+		local enabled = self.settings[key]
+		if enabled == last then return end
+		last = enabled
+		animate(control, {BackgroundColor3 = enabled and palette.white or palette.border}):Play()
+		animate(knob, {Position = UDim2.fromOffset(enabled and 24 or 3, 3),
+			BackgroundColor3 = enabled and palette.black or palette.white}):Play()
+	end)
+	control.Activated:Connect(function() self.callbacks.change(key, not self.settings[key]) end)
+end
+
+function Menu:choices(page, title, key, values)
+	local row = self:row(page, title)
+	for index, value in values do
+		local item = button(row, value, UDim2.fromOffset(56, 25),
+			UDim2.new(1, -10 - (#values - index + 1) * 58, 0.5, -12))
+		item.Activated:Connect(function() self.callbacks.change(key, value) end)
+		table.insert(self.renderers, function()
+			local selected = value == self.settings[key]
+			item.BackgroundColor3 = selected and palette.white or palette.border
+			item.TextColor3 = selected and palette.black or palette.white
+		end)
+	end
+end
+
+function Menu:slider(page, title, key, limits)
+	local row = self:row(page, title)
+	local value = label(row, "", UDim2.fromOffset(43, 35), UDim2.new(1, -51, 0, 0), 13)
+	value.TextXAlignment = Enum.TextXAlignment.Right
+	local track = make("TextButton", row, {Text = "", AutoButtonColor = false,
+		Size = UDim2.fromOffset(138, 24), Position = UDim2.new(1, -198, 0.5, -12), BackgroundTransparency = 1})
+	local rail = make("Frame", track, {Size = UDim2.new(1, 0, 0, 4),
+		Position = UDim2.new(0, 0, 0.5, -2), BackgroundColor3 = palette.border, BorderSizePixel = 0})
+	round(rail, 99)
+	local fill = make("Frame", rail, {BackgroundColor3 = palette.white, BorderSizePixel = 0})
+	round(fill, 99)
+	local knob = make("Frame", rail, {Size = UDim2.fromOffset(12, 12), BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = palette.white})
+	round(knob, 99)
+	local min, max = limits[1], limits[2]
+	table.insert(self.renderers, function()
+		local current = self.settings[key]
+		local fraction = (current - min) / (max - min)
+		value.Text = tostring(current)
+		fill.Size = UDim2.fromScale(fraction, 1)
+		knob.Position = UDim2.fromScale(fraction, 0.5)
+	end)
+
+	local held
+	local function update(input)
+		local fraction = math.clamp((input.Position.X - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+		self.callbacks.change(key, math.round(min + fraction * (max - min)))
+	end
+	track.InputBegan:Connect(function(input)
+		if pointer(input) then held = input update(input) end
+	end)
+	Input.InputChanged:Connect(function(input)
+		if held and self.open and moved(input, held) then update(input) end
+	end)
+	Input.InputEnded:Connect(function(input)
+		if held == input then held = nil end
+	end)
+end
+
+function Menu:key(title, key)
+	local row = self:row("Settings", title)
+	local item = button(row, "", UDim2.fromOffset(107, 27), UDim2.new(1, -115, 0.5, -13))
+	item.Activated:Connect(function()
+		self.capture = key
+		self:message("Нажмите новую клавишу или Esc для отмены")
+		self:refresh()
+	end)
+	table.insert(self.renderers, function()
+		item.Text = self.capture == key and "Ожидание…" or self.settings[key]
+	end)
+end
+
+function Menu:action(title, callback)
+	local row = self:row("Settings")
+	button(row, title, UDim2.fromScale(1, 1), UDim2.new()).Activated:Connect(callback)
+end
+
+return Menu
+]]></string>
+          </Properties>
+        </Item>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="Workspace" referent="18">
+    <Properties>
+      <string name="Name">Workspace</string>
+      <bool name="NeedsPivotMigration">false</bool>
+    </Properties>
+    <Item class="Part" referent="19">
+      <Properties>
+        <string name="Name">Cover</string>
+        <bool name="Anchored">true</bool>
+        <Color3uint8 name="Color3uint8">7895160</Color3uint8>
+        <Vector3 name="Position">
+          <X>0</X>
+          <Y>4.5</Y>
+          <Z>0</Z>
+        </Vector3>
+        <Vector3 name="size">
+          <X>12</X>
+          <Y>9</Y>
+          <Z>2</Z>
+        </Vector3>
+      </Properties>
+    </Item>
+    <Item class="Part" referent="20">
+      <Properties>
+        <string name="Name">Floor</string>
+        <bool name="Anchored">true</bool>
+        <Color3uint8 name="Color3uint8">4342338</Color3uint8>
+        <Vector3 name="Position">
+          <X>0</X>
+          <Y>-1</Y>
+          <Z>0</Z>
+        </Vector3>
+        <Vector3 name="size">
+          <X>130</X>
+          <Y>2</Y>
+          <Z>110</Z>
+        </Vector3>
+      </Properties>
+    </Item>
+    <Item class="SpawnLocation" referent="21">
+      <Properties>
+        <string name="Name">Spawn East</string>
+        <bool name="Anchored">true</bool>
+        <int name="Duration">0</int>
+        <bool name="Neutral">true</bool>
+        <Vector3 name="Position">
+          <X>19</X>
+          <Y>0.5</Y>
+          <Z>12</Z>
+        </Vector3>
+        <Vector3 name="size">
+          <X>6</X>
+          <Y>1</Y>
+          <Z>6</Z>
+        </Vector3>
+      </Properties>
+    </Item>
+    <Item class="SpawnLocation" referent="22">
+      <Properties>
+        <string name="Name">Spawn West</string>
+        <bool name="Anchored">true</bool>
+        <int name="Duration">0</int>
+        <bool name="Neutral">true</bool>
+        <Vector3 name="Position">
+          <X>-19</X>
+          <Y>0.5</Y>
+          <Z>12</Z>
+        </Vector3>
+        <Vector3 name="size">
+          <X>6</X>
+          <Y>1</Y>
+          <Z>6</Z>
+        </Vector3>
+      </Properties>
+    </Item>
+  </Item>
+</roblox>

@@ -1,0 +1,12 @@
+{
+  "name": "OX1DE HUB",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {"OX1DE": {"$path": "src/Shared"}},
+    "ServerScriptService": {"OX1DEServer": {"$path": "src/Server"}},
+    "StarterPlayer": {
+      "StarterPlayerScripts": {"OX1DEClient": {"$path": "src/Client"}}
+    },
+    "StarterPack": {"OX1DE Trainer": {"$path": "src/Trainer"}}
+  }
+}
