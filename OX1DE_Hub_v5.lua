@@ -484,10 +484,12 @@ track(RunService.Heartbeat,function(dt)
   end
  end
 end)
+RunService:BindToRenderStep("OX1DE_V5_AIM",Enum.RenderPriority.Camera.Value+5,function()
+ if live then updateAim() end
+end)
 local visualsElapsed=0
 track(RunService.RenderStepped,function(dt)
  if not live then return end
- updateAim()
  if state.SkeletonESP or state.BoxESP then
   for other,rec in pairs(playerRecords) do
    if rec.character and rec.character.Parent then updateSkeletonAndBox(other,rec) end
@@ -895,6 +897,7 @@ local function cleanup()
  if not live then return end
  live=false
  save()
+ pcall(function()RunService:UnbindFromRenderStep("OX1DE_V5_AIM")end)
  stopFly();restoreCollision()
  for other in pairs(playerRecords) do removeRecord(other) end
  for obj,hi in pairs(pumpkinRecords) do if hi.Parent then hi:Destroy() end end
