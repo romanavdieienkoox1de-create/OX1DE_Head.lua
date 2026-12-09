@@ -268,6 +268,16 @@ local function updateSkeletonAndBox(other,rec)
  local cam=workspace.CurrentCamera
  if not cam then return end
  local ch=rec.character
+ local root=ch:FindFirstChild("HumanoidRootPart")
+ local origin=actorRoot()
+ local distance=(root and origin) and (root.Position-origin.Position).Magnitude or math.huge
+ local position,visible=root and cam:WorldToViewportPoint(root.Position) or nil,false
+ if position then visible=(position.Z>0 and position.X>=-100 and position.X<=cam.ViewportSize.X+100 and position.Y>=-100 and position.Y<=cam.ViewportSize.Y+100) end
+ if distance>state.MaxDistance or not visible then
+  for _,line in ipairs(rec.skeleton) do line.Visible=false end
+  for _,line in ipairs(rec.box) do line.Visible=false end
+  return
+ end
  local hum=ch:FindFirstChildOfClass("Humanoid")
  if not hum then return end
  local tint=teamTint(other)
@@ -325,6 +335,9 @@ local function updateVisuals()
     rec.name.Visible=state.NameESP;rec.user.Visible=state.UsernameESP
     rec.name.Text=other.DisplayName;rec.user.Text="@"..other.Name
     rec.name.TextSize=state.TextSize;rec.user.TextSize=math.max(9,state.TextSize-2)
+    rec.name.TextTransparency=1-state.EspOpacity
+    rec.user.TextTransparency=1-state.EspOpacity
+    rec.meta.TextTransparency=1-state.EspOpacity
     rec.name.TextColor3=teamTint(other)
     local meta={}
     if state.WeaponESP then
@@ -359,7 +372,9 @@ local function visibleTarget(part,ch)
  if ray.Magnitude<.05 then return false end
  local params=RaycastParams.new()
  params.FilterType=Enum.RaycastFilterType.Exclude
- params.FilterDescendantsInstances={player.Character or camera}
+ local excluded={camera}
+ if player.Character then table.insert(excluded,player.Character) end
+ params.FilterDescendantsInstances=excluded
  params.IgnoreWater=true
  local hit=workspace:Raycast(origin,ray,params)
  return not hit or hit.Instance:IsDescendantOf(ch)
@@ -441,9 +456,12 @@ local function onCharacterAdded()
 end
 track(player.CharacterAdded,onCharacterAdded)
 track(Players.PlayerRemoving,removeRecord)
-track(RunService.Heartbeat,function()
+local noclipElapsed=0
+track(RunService.Heartbeat,function(dt)
  if not live then return end
- if state.Noclip and player.Character then
+ noclipElapsed=noclipElapsed+dt
+ if state.Noclip and player.Character and noclipElapsed>=.08 then
+  noclipElapsed=0
   for _,part in ipairs(player.Character:GetDescendants()) do
    if part:IsA("BasePart") then
     if collisionOriginal[part]==nil then collisionOriginal[part]=part.CanCollide end
@@ -476,7 +494,7 @@ track(RunService.RenderStepped,function(dt)
   end
  end
  visualsElapsed=visualsElapsed+dt
- if visualsElapsed>.15 then
+ if visualsElapsed>(state.PerformanceMode and .32 or .15) then
   visualsElapsed=0
   updateVisuals()
  end
@@ -674,6 +692,10 @@ local function choice(name,desc,key,choices)
   track(b.MouseButton1Click,function()
    state[key]=opt
    if key=="Theme" and applyTheme then applyTheme() end
+   if key=="Language" then
+    langButton.Text=state.Language
+    task.defer(function() if live and drawPage then drawPage("Setting") end end)
+   end
    colorButtons();save()
   end,true)
  end
