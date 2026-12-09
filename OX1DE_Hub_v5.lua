@@ -28,7 +28,7 @@ local defaults={
  TargetPart="Head",AimSpeed=0.35,FOV=false,FOVRadius=120,
  Crosshair=false,CrosshairSize=18,Fly=false,FlySpeed=40,Noclip=false,
  WalkSpeed=16,JumpPower=50,TextSize=13,EspOpacity=1,MaxDistance=300,
- MenuSize=7,Theme="Dark",BackgroundOpacity=1,Animations=true,
+ MenuSize=15,Language="RU",Theme="Dark",BackgroundOpacity=1,Animations=true,
  AnimationSpeed=0.2,Indicators=true,PerformanceMode=false,FPSCounter=false
 }
 local state={}
@@ -64,6 +64,9 @@ readSaved()
 -- A freshly loaded preview never silently activates gameplay functions.
 for _,k in ipairs({"Aim","AllESP","Fly","Noclip"}) do state[k]=false end
 state.MenuSize=math.clamp(math.floor(state.MenuSize),0,23)
+-- Upgrade old tiny scale from v5 preview; afterwards user may select any size.
+if state.MenuSize==7 then state.MenuSize=15 end
+if state.Language~="RU" and state.Language~="EN" then state.Language="RU" end
 state.FOVRadius=math.clamp(state.FOVRadius,40,350)
 local function save()
  local data={state={},binds={}}
@@ -115,6 +118,37 @@ local function label(parent,str,size,color,bold)
   TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd
  })
 end
+local ru={
+ ["Player"]="Игрок",["Visual"]="Визуал",["Combat"]="Комбат",["Setting"]="Настройки",
+ ["Movement modes"]="Движение",["Information"]="Информация",["ESP Control"]="ESP",
+ ["Display"]="Отображение",["Aim Control"]="Управление Aim",["Target Part"]="Точка наведения",
+ ["Smoothness"]="Плавность",["Red FOV overlay"]="Красный FOV",["Interface"]="Интерфейс",
+ ["Configuration"]="Конфигурация",["Fly"]="Полёт",["Fly Speed"]="Скорость полёта",
+ ["Noclip"]="Ноуклип",["Walk Speed"]="Скорость ходьбы",["Jump Power"]="Высота прыжка",
+ ["FPS Counter"]="Счётчик FPS",["All ESP"]="Все ESP",["Name ESP"]="Имя",
+ ["Username ESP"]="Имя аккаунта",["Distance ESP"]="Дистанция",["Weapon ESP"]="Оружие",
+ ["Skeleton ESP"]="Скелет",["Outline ESP"]="Контур",["Box ESP"]="Рамка",
+ ["Health Bar"]="Здоровье",["Pumpkin ESP"]="Тыквы",["Team Colors"]="Цвета команд",
+ ["Text Size"]="Размер текста",["Opacity"]="Прозрачность",["Max Distance"]="Макс. дистанция",
+ ["Enable Aim"]="Включить Aim",["Visibility Check"]="Проверка стен",
+ ["Team Check"]="Проверка команд",["Player Check"]="Проверка игроков",
+ ["Aim At"]="Цель",["Aim Speed"]="Скорость Aim",["Show Red FOV"]="Красный FOV",
+ ["FOV Radius"]="Радиус FOV",["Crosshair"]="Прицел",["Crosshair Size"]="Размер прицела",
+ ["Menu Size 0–23"]="Размер меню 0–23",["Theme"]="Тема",
+ ["Background Opacity"]="Прозрачность окна",["UI Animations"]="Анимации",
+ ["Animation Speed"]="Скорость анимаций",["Show Indicators"]="Индикаторы",
+ ["Performance Mode"]="Режим производительности",["Head"]="Голова",
+ ["Body"]="Тело",["Legs"]="Ноги",["Dark"]="Тёмная",["Light"]="Светлая",
+ ["RESET CONFIGURATION"]="СБРОСИТЬ НАСТРОЙКИ",
+ ["Movement controls and player information"]="Движение и данные персонажа",
+ ["Overlays and player labels"]="Подписи и визуальные настройки",
+ ["Aim settings · precise control"]="Управление Aim и FOV",
+ ["Interface, binds and configuration"]="Оформление, бинды и сохранение"
+}
+local function tr(str)
+ if state.Language=="RU" then return ru[str] or str end
+ return str
+end
 local gui=make("ScreenGui",playerGui,{
  Name="OX1DE_HUB_V5",IgnoreGuiInset=true,ResetOnSpawn=false,DisplayOrder=110,
  ZIndexBehavior=Enum.ZIndexBehavior.Sibling
@@ -159,7 +193,7 @@ outline(main)
 local scale=make("UIScale",main,{Scale=1})
 local function calcScale()
  local viewport=workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920,1080)
- local requested=.32+state.MenuSize*(.68/23)
+ local requested=.35+state.MenuSize*(.65/23)
  local fit=math.min((viewport.X-36)/930,(viewport.Y-36)/610)
  return math.clamp(math.min(requested,fit),.19,1.03)
 end
@@ -171,8 +205,10 @@ refreshScale(false)
 local header=make("Frame",main,{Size=UDim2.new(1,0,0,70),BackgroundColor3=C.panel,BorderSizePixel=0})
 local headTitle=label(header,"▢  OX1DE Hub",24,C.white,true)
 headTitle.Position=UDim2.fromOffset(24,15);headTitle.Size=UDim2.fromOffset(320,40)
-local version=label(header,"v5.0  UI PREVIEW",11,C.gray,true)
-version.Position=UDim2.fromOffset(305,22);version.Size=UDim2.fromOffset(185,28)
+local version=label(header,"v5.1  UI",11,C.gray,true)
+version.Position=UDim2.fromOffset(325,22);version.Size=UDim2.fromOffset(110,28)
+local langButton=corner(make("TextButton",header,{Position=UDim2.new(1,-112,0,17),Size=UDim2.fromOffset(49,34),BackgroundColor3=C.card,Text=state.Language,TextColor3=C.white,TextSize=13,Font=Enum.Font.GothamBold,AutoButtonColor=false}),9)
+outline(langButton)
 local topBorder=make("Frame",header,{Position=UDim2.new(0,0,1,-1),Size=UDim2.new(1,0,0,1),BorderSizePixel=0,BackgroundColor3=C.border})
 local close=corner(make("TextButton",header,{AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-18,0,16),Size=UDim2.fromOffset(36,35),BackgroundColor3=C.card,Text="×",TextColor3=C.white,TextSize=22,Font=Enum.Font.GothamBold,AutoButtonColor=false}),9)
 local left=make("Frame",main,{Position=UDim2.fromOffset(0,70),Size=UDim2.new(0,218,1,-70),BackgroundColor3=C.panel,BorderSizePixel=0})
@@ -192,25 +228,25 @@ local scroll=make("ScrollingFrame",content,{
  BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,
  ScrollBarImageColor3=C.border
 })
-make("UIListLayout",scroll,{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder})
+make("UIListLayout",scroll,{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder})
 make("UIPadding",scroll,{PaddingBottom=UDim.new(0,15)})
 local pageOrder=0
 local function nextOrder() pageOrder=pageOrder+1 return pageOrder end
 local function group(str)
- local a=make("Frame",scroll,{Size=UDim2.new(1,-6,0,24),BackgroundTransparency=1,LayoutOrder=nextOrder()})
- local b=label(a,string.upper(str),11,C.gray,true)
- b.Position=UDim2.fromOffset(2,2);b.Size=UDim2.new(1,-10,0,20)
+ local a=make("Frame",scroll,{Size=UDim2.new(1,-6,0,20),BackgroundTransparency=1,LayoutOrder=nextOrder()})
+ local b=label(a,string.upper(tr(str)),11,C.gray,true)
+ b.Position=UDim2.fromOffset(2,1);b.Size=UDim2.new(1,-10,0,18)
 end
 local function row(name,desc,height)
  local r=corner(make("Frame",scroll,{
-  Size=UDim2.new(1,-6,0,height or 61),LayoutOrder=nextOrder(),
+  Size=UDim2.new(1,-6,0,height or 49),LayoutOrder=nextOrder(),
   BackgroundColor3=C.card,BorderSizePixel=0
- }),10)
+ }),9)
  outline(r)
- local t=label(r,name,14,C.white,true)
- t.Position=UDim2.fromOffset(18,8);t.Size=UDim2.new(.58,-20,0,24)
- local d=label(r,desc or "",11,C.gray)
- d.Position=UDim2.fromOffset(18,34);d.Size=UDim2.new(.65,-20,0,18)
+ local t=label(r,tr(name),14,C.white,true)
+ t.Position=UDim2.fromOffset(18,7)
+ t.Size=UDim2.new(.61,-24,1,-14)
+ t.TextYAlignment=Enum.TextYAlignment.Center
  track(r.MouseEnter,function() tween(r,{BackgroundColor3=C.hover},.15) end,true)
  track(r.MouseLeave,function() tween(r,{BackgroundColor3=C.card},.15) end,true)
  return r
@@ -226,8 +262,8 @@ local function toggle(name,desc,key,callback)
  local function paint()
   local on=state[key]
   led.BackgroundColor3=state.Indicators and (on and C.green or C.red) or C.card
-  tween(b,{BackgroundColor3=on and C.white or C.border},.14)
-  tween(dot,{Position=UDim2.fromOffset(on and 25 or 4,4),BackgroundColor3=on and C.bg or C.white},.14)
+  tween(b,{BackgroundColor3=on and C.green or C.red},.14)
+  tween(dot,{Position=UDim2.fromOffset(on and 25 or 4,4),BackgroundColor3=C.white},.14)
  end
  track(b.MouseButton1Click,function()
   state[key]=not state[key]
@@ -258,7 +294,7 @@ local function bindToggle(name,desc,key)
  end,true)
 end
 local function slider(name,desc,key,min,max,dec,callback)
- local r=row(name,desc,73)
+ local r=row(name,desc,65)
  local val=label(r,"",12,C.white,true)
  val.Position=UDim2.new(1,-67,0,7);val.Size=UDim2.fromOffset(52,21)
  local trackbar=corner(make("TextButton",r,{AnchorPoint=Vector2.new(1,.5),Position=UDim2.new(1,-18,.5,13),Size=UDim2.fromOffset(195,6),Text="",BackgroundColor3=C.border,AutoButtonColor=false}),5)
@@ -282,7 +318,7 @@ local function slider(name,desc,key,min,max,dec,callback)
  set(state[key],false)
 end
 local function choice(name,desc,key,choices)
- local r=row(name,desc,67)
+ local r=row(name,desc,54)
  local holder=corner(make("Frame",r,{
   AnchorPoint=Vector2.new(1,.5),Position=UDim2.new(1,-16,.5,0),
   Size=UDim2.fromOffset(#choices*88+6,39),BackgroundColor3=C.bg
@@ -290,15 +326,15 @@ local function choice(name,desc,key,choices)
  local function colorButtons()
   for _,b in ipairs(holder:GetChildren()) do
    if b:IsA("TextButton") then
-    local on=b.Text==state[key]
+    local on=b.Name==state[key]
     tween(b,{BackgroundColor3=on and C.white or C.card,TextColor3=on and C.bg or C.gray},.14)
    end
   end
  end
  for i,opt in ipairs(choices) do
   local b=corner(make("TextButton",holder,{
-   Position=UDim2.fromOffset(4+(i-1)*88,4),Size=UDim2.fromOffset(85,31),
-   BackgroundColor3=C.card,Text=opt,TextSize=12,Font=Enum.Font.GothamBold,
+   Position=UDim2.fromOffset(4+(i-1)*88,4),Size=UDim2.fromOffset(85,31),Name=opt,
+   BackgroundColor3=C.card,Text=tr(opt),TextSize=12,Font=Enum.Font.GothamBold,
    TextColor3=C.gray,AutoButtonColor=false
   }),7)
   track(b.MouseButton1Click,function() state[key]=opt;colorButtons();save()end,true)
@@ -318,15 +354,18 @@ local descriptions={
  Setting="Interface, binds and configuration"
 }
 local drawPage
+local currentPage="Combat"
 drawPage=function(page)
+ currentPage=page
  clearPage()
  for _,child in ipairs(scroll:GetChildren()) do if child:IsA("GuiObject") then child:Destroy() end end
  pageOrder=0
- heading.Text=page
- sub.Text=descriptions[page]
+ heading.Text=tr(page)
+ sub.Text=tr(descriptions[page])
  scroll.CanvasPosition=Vector2.zero
  for name,b in pairs(navButtons) do
   local selected=name==page
+  b.Text=({Player="♙  ",Visual="◉  ",Combat="⊕  ",Setting="⚙  "})[name]..tr(name)
   tween(b,{BackgroundColor3=selected and C.white or C.card,TextColor3=selected and C.bg or C.white},.15)
  end
  if page=="Player" then
@@ -377,6 +416,7 @@ drawPage=function(page)
   group("Interface")
   slider("Menu Size 0–23","Compact to large","MenuSize",0,23,0,function()refreshScale(true)end)
   choice("Theme","Panel theme","Theme",{"Dark","Light"})
+  choice("Language","Русский / English","Language",{"RU","EN"})
   slider("Background Opacity","Panel visibility","BackgroundOpacity",.35,1,2,function()
     main.BackgroundTransparency=1-state.BackgroundOpacity
   end)
@@ -386,7 +426,7 @@ drawPage=function(page)
   toggle("Performance Mode","Reduce cosmetic updates","PerformanceMode")
   group("Configuration")
   local reset=corner(make("TextButton",scroll,{Size=UDim2.new(1,-6,0,42),LayoutOrder=nextOrder(),
-   Text="RESET CONFIGURATION",BackgroundColor3=C.card,TextColor3=C.white,TextSize=13,
+   Text=tr("RESET CONFIGURATION"),BackgroundColor3=C.card,TextColor3=C.white,TextSize=13,
    Font=Enum.Font.GothamBold,AutoButtonColor=false}),9)
   outline(reset)
   track(reset.MouseButton1Click,function()resetState();drawPage("Setting")end,true)
@@ -403,6 +443,12 @@ for i,name in ipairs({"Player","Visual","Combat","Setting"}) do
  navButtons[name]=b
  track(b.MouseButton1Click,function()drawPage(name)end)
 end
+track(langButton.MouseButton1Click,function()
+ state.Language=state.Language=="RU" and "EN" or "RU"
+ langButton.Text=state.Language
+ save()
+ drawPage(currentPage or "Combat")
+end)
 local isOpen=true
 local function setOpen(show)
  isOpen=show
