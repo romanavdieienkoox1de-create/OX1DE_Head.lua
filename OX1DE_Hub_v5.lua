@@ -183,6 +183,335 @@ local function updateOverlay()
  crossLine2.Size=UDim2.fromOffset(2,state.CrosshairSize)
  fpsLabel.Visible=state.FPSCounter
 end
+
+-- Runtime features. Each feature is independent; never creates a second menu.
+local playerRecords={}
+local collisionOriginal={}
+local flyVelocity,flyGyro,originalAutoRotate=nil,nil,nil
+local pumpkinRecords={}
+local lastEspTick=0
+local pumpkinScanStarted=false
+local function actorRoot()
+ local ch=player.Character
+ return ch and ch:FindFirstChild("HumanoidRootPart")
+end
+local function teamTint(other)
+ if not state.TeamCheck then return C.white end
+ if player.Team and other.Team and player.Team==other.Team then return C.green end
+ return C.red
+end
+local function isTeammate(other)
+ return player.Team~=nil and other.Team~=nil and player.Team==other.Team
+end
+local function removeRecord(other)
+ local rec=playerRecords[other]
+ if not rec then return end
+ if rec.bill then rec.bill:Destroy() end
+ if rec.metaGui then rec.metaGui:Destroy() end
+ if rec.hi then rec.hi:Destroy() end
+ for _,line in ipairs(rec.skeleton) do if line.Parent then line:Destroy() end end
+ for _,line in ipairs(rec.box) do if line.Parent then line:Destroy() end end
+ playerRecords[other]=nil
+end
+local r15={{"Head","UpperTorso"},{"UpperTorso","LowerTorso"},
+ {"UpperTorso","LeftUpperArm"},{"LeftUpperArm","LeftLowerArm"},{"LeftLowerArm","LeftHand"},
+ {"UpperTorso","RightUpperArm"},{"RightUpperArm","RightLowerArm"},{"RightLowerArm","RightHand"},
+ {"LowerTorso","LeftUpperLeg"},{"LeftUpperLeg","LeftLowerLeg"},{"LeftLowerLeg","LeftFoot"},
+ {"LowerTorso","RightUpperLeg"},{"RightUpperLeg","RightLowerLeg"},{"RightLowerLeg","RightFoot"}}
+local r6={{"Head","Torso"},{"Torso","Left Arm"},{"Torso","Right Arm"},{"Torso","Left Leg"},{"Torso","Right Leg"}}
+local function smallLine(name)
+ return make("Frame",gui,{Name=name,BackgroundColor3=C.white,BorderSizePixel=0,
+ AnchorPoint=Vector2.new(.5,.5),Visible=false,Size=UDim2.fromOffset(1,2)})
+end
+local function ensureRecord(other)
+ local ch=other.Character
+ local hum=ch and ch:FindFirstChildOfClass("Humanoid")
+ local hd=ch and ch:FindFirstChild("Head")
+ if not ch or not hd or not hum or hum.Health<=0 then removeRecord(other);return nil end
+ local rec=playerRecords[other]
+ if rec and rec.character~=ch then removeRecord(other);rec=nil end
+ if rec then return rec end
+ rec={character=ch,skeleton={},box={}}
+ rec.bill=make("BillboardGui",gui,{
+  Name="OX1DE_v5_PlayerLabel",Adornee=hd,AlwaysOnTop=true,
+  Size=UDim2.fromOffset(220,50),StudsOffsetWorldSpace=Vector3.new(0,2,0),Enabled=false
+ })
+ rec.name=label(rec.bill,"",state.TextSize,C.white,true)
+ rec.name.Size=UDim2.fromOffset(220,24);rec.name.TextXAlignment=Enum.TextXAlignment.Center
+ rec.user=label(rec.bill,"",math.max(9,state.TextSize-2),C.gray)
+ rec.user.Position=UDim2.fromOffset(0,23);rec.user.Size=UDim2.fromOffset(220,18)
+ rec.user.TextXAlignment=Enum.TextXAlignment.Center
+ rec.metaGui=make("BillboardGui",gui,{
+  Name="OX1DE_v5_PlayerInfo",Adornee=ch:FindFirstChild("HumanoidRootPart") or hd,
+  AlwaysOnTop=true,Size=UDim2.fromOffset(230,36),
+  StudsOffsetWorldSpace=Vector3.new(0,-3.3,0),Enabled=false
+ })
+ rec.meta=label(rec.metaGui,"",math.max(9,state.TextSize-2),C.white,true)
+ rec.meta.Size=UDim2.fromOffset(230,30);rec.meta.TextXAlignment=Enum.TextXAlignment.Center
+ rec.hi=make("Highlight",ch,{Name="OX1DE_v5_Outline",Adornee=ch,
+  FillTransparency=1,OutlineTransparency=.18,Enabled=false,
+  DepthMode=Enum.HighlightDepthMode.AlwaysOnTop})
+ local rig=hum.RigType==Enum.HumanoidRigType.R15 and r15 or r6
+ for i=1,#rig do rec.skeleton[i]=smallLine("OX1DE_Bone_"..i) end
+ for i=1,4 do rec.box[i]=smallLine("OX1DE_Box_"..i) end
+ playerRecords[other]=rec
+ return rec
+end
+local function setLine(ln,x1,y1,x2,y2,tint,width)
+ local dx,dy=x2-x1,y2-y1
+ ln.Position=UDim2.fromOffset((x1+x2)*.5,(y1+y2)*.5)
+ ln.Size=UDim2.fromOffset(math.sqrt(dx*dx+dy*dy),width or 2)
+ ln.Rotation=math.deg(math.atan2(dy,dx))
+ ln.BackgroundColor3=tint;ln.Visible=true
+end
+local function updateSkeletonAndBox(other,rec)
+ local cam=workspace.CurrentCamera
+ if not cam then return end
+ local ch=rec.character
+ local hum=ch:FindFirstChildOfClass("Humanoid")
+ if not hum then return end
+ local tint=teamTint(other)
+ local bones=hum.RigType==Enum.HumanoidRigType.R15 and r15 or r6
+ for i,ln in ipairs(rec.skeleton) do
+  ln.Visible=false
+  if state.SkeletonESP then
+   local bonesPair=bones[i]
+   local pa=bonesPair and ch:FindFirstChild(bonesPair[1])
+   local pb=bonesPair and ch:FindFirstChild(bonesPair[2])
+   if pa and pb then
+    local a,va=cam:WorldToViewportPoint(pa.Position)
+    local b,vb=cam:WorldToViewportPoint(pb.Position)
+    if va and vb and a.Z>0 and b.Z>0 then setLine(ln,a.X,a.Y,b.X,b.Y,tint,2) end
+   end
+  end
+ end
+ for _,ln in ipairs(rec.box) do ln.Visible=false end
+ if state.BoxESP then
+  local root=ch:FindFirstChild("HumanoidRootPart")
+  local head=ch:FindFirstChild("Head")
+  if root and head then
+   local p1,v1=cam:WorldToViewportPoint(head.Position+Vector3.new(0,.8,0))
+   local p2,v2=cam:WorldToViewportPoint(root.Position-Vector3.new(0,3,0))
+   if v1 and v2 and p1.Z>0 and p2.Z>0 then
+    local h=math.abs(p2.Y-p1.Y);local w=math.max(10,h*.48)
+    local x=p1.X;local top=math.min(p1.Y,p2.Y);local bottom=math.max(p1.Y,p2.Y)
+    setLine(rec.box[1],x-w*.5,top,x+w*.5,top,tint,2)
+    setLine(rec.box[2],x-w*.5,bottom,x+w*.5,bottom,tint,2)
+    setLine(rec.box[3],x-w*.5,top,x-w*.5,bottom,tint,2)
+    setLine(rec.box[4],x+w*.5,top,x+w*.5,bottom,tint,2)
+   end
+  end
+ end
+end
+local function visualEnabled()
+ return state.NameESP or state.UsernameESP or state.DistanceESP or state.WeaponESP or
+ state.SkeletonESP or state.OutlineESP or state.BoxESP or state.HealthBar
+end
+local function updateVisuals()
+ if not visualEnabled() then
+  for other in pairs(playerRecords) do removeRecord(other) end
+  return
+ end
+ local from=actorRoot()
+ local camera=workspace.CurrentCamera
+ for _,other in ipairs(Players:GetPlayers()) do
+  if other~=player then
+   local rec=ensureRecord(other)
+   if rec then
+    local root=rec.character:FindFirstChild("HumanoidRootPart")
+    local dist=(root and from and (root.Position-from.Position).Magnitude) or math.huge
+    local within=dist<=state.MaxDistance
+    rec.bill.Enabled=within and (state.NameESP or state.UsernameESP)
+    rec.name.Visible=state.NameESP;rec.user.Visible=state.UsernameESP
+    rec.name.Text=other.DisplayName;rec.user.Text="@"..other.Name
+    rec.name.TextSize=state.TextSize;rec.user.TextSize=math.max(9,state.TextSize-2)
+    rec.name.TextColor3=teamTint(other)
+    local meta={}
+    if state.WeaponESP then
+     local equipped=rec.character:FindFirstChildOfClass("Tool")
+     if equipped then table.insert(meta,equipped.Name) end
+    end
+    if state.DistanceESP and dist~=math.huge then
+     table.insert(meta,tostring(math.floor(dist+.5)).." studs")
+    end
+    if state.HealthBar then
+     local hum=rec.character:FindFirstChildOfClass("Humanoid")
+     if hum then table.insert(meta,("HP %d"):format(math.floor(hum.Health+.5))) end
+    end
+    rec.meta.Text=table.concat(meta,"   ·   ")
+    rec.meta.TextColor3=teamTint(other)
+    rec.metaGui.Enabled=within and #meta>0
+    rec.hi.Enabled=within and state.OutlineESP
+    rec.hi.OutlineColor=teamTint(other)
+    if not within then
+     for _,ln in ipairs(rec.skeleton) do ln.Visible=false end
+     for _,ln in ipairs(rec.box) do ln.Visible=false end
+    end
+   end
+  end
+ end
+end
+local function visibleTarget(part,ch)
+ local camera=workspace.CurrentCamera
+ if not camera then return false end
+ local origin=camera.CFrame.Position
+ local ray=part.Position-origin
+ if ray.Magnitude<.05 then return false end
+ local params=RaycastParams.new()
+ params.FilterType=Enum.RaycastFilterType.Exclude
+ params.FilterDescendantsInstances={player.Character or camera}
+ params.IgnoreWater=true
+ local hit=workspace:Raycast(origin,ray,params)
+ return not hit or hit.Instance:IsDescendantOf(ch)
+end
+local function targetPart(ch)
+ if state.TargetPart=="Legs" then return ch:FindFirstChild("LeftFoot") or ch:FindFirstChild("Left Leg") or ch:FindFirstChild("LeftLowerLeg") end
+ if state.TargetPart=="Body" then return ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso") or ch:FindFirstChild("HumanoidRootPart") end
+ return ch:FindFirstChild("Head")
+end
+local function updateAim()
+ if not state.Aim then return end
+ local camera=workspace.CurrentCamera
+ if not camera then return end
+ local center=camera.ViewportSize*.5
+ local closest,closestGap=nil,state.FOVRadius
+ for _,other in ipairs(Players:GetPlayers()) do
+  if other~=player and (not state.TeamCheck or not isTeammate(other)) then
+   local ch=other.Character
+   local hum=ch and ch:FindFirstChildOfClass("Humanoid")
+   local part=ch and targetPart(ch)
+   if hum and hum.Health>0 and part then
+    local pos,inside=camera:WorldToViewportPoint(part.Position)
+    if inside and pos.Z>0 then
+     local d=(Vector2.new(pos.X,pos.Y)-center).Magnitude
+     if d<closestGap and (not state.VisibilityCheck or visibleTarget(part,ch)) then
+      closest,closestGap=part,d
+     end
+    end
+   end
+  end
+ end
+ if closest then
+  local desired=CFrame.lookAt(camera.CFrame.Position,closest.Position)
+  camera.CFrame=camera.CFrame:Lerp(desired,math.clamp(state.AimSpeed,0,1))
+ end
+end
+local function stopFly()
+ if flyVelocity then flyVelocity:Destroy();flyVelocity=nil end
+ if flyGyro then flyGyro:Destroy();flyGyro=nil end
+ local h=player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+ if h and originalAutoRotate~=nil then h.AutoRotate=originalAutoRotate end
+ originalAutoRotate=nil
+end
+local function beginFly()
+ if flyVelocity and flyVelocity.Parent then return end
+ local ch=player.Character
+ local root=ch and ch:FindFirstChild("HumanoidRootPart")
+ local h=ch and ch:FindFirstChildOfClass("Humanoid")
+ if not root or not h then return end
+ originalAutoRotate=h.AutoRotate;h.AutoRotate=false
+ flyVelocity=make("BodyVelocity",root,{Name="OX1DE_v5_Fly",MaxForce=Vector3.new(1e7,1e7,1e7),Velocity=Vector3.zero,P=11000})
+ flyGyro=make("BodyGyro",root,{Name="OX1DE_v5_Orientation",MaxTorque=Vector3.new(1e7,1e7,1e7),P=13000,CFrame=workspace.CurrentCamera.CFrame})
+end
+local function restoreCollision()
+ for part,original in pairs(collisionOriginal) do
+  if part and part.Parent then pcall(function()part.CanCollide=original end) end
+ end
+ table.clear(collisionOriginal)
+end
+local function updateMovement()
+ local ch=player.Character
+ if not ch then return end
+ local h=ch:FindFirstChildOfClass("Humanoid")
+ if h then
+  if state.WalkSpeed~=16 then h.WalkSpeed=state.WalkSpeed end
+  if state.JumpPower~=50 then
+   if h.UseJumpPower then h.JumpPower=state.JumpPower else h.JumpHeight=state.JumpPower/7 end
+  end
+ end
+end
+local function updateGameplayState()
+ if state.Fly then beginFly() else stopFly() end
+ if not state.Noclip then restoreCollision() end
+ updateMovement()
+end
+local function onCharacterAdded()
+ stopFly();restoreCollision()
+ task.delay(.4,function()if live then updateGameplayState() end end)
+end
+track(player.CharacterAdded,onCharacterAdded)
+track(Players.PlayerRemoving,removeRecord)
+track(RunService.Heartbeat,function()
+ if not live then return end
+ if state.Noclip and player.Character then
+  for _,part in ipairs(player.Character:GetDescendants()) do
+   if part:IsA("BasePart") then
+    if collisionOriginal[part]==nil then collisionOriginal[part]=part.CanCollide end
+    part.CanCollide=false
+   end
+  end
+ end
+ if state.Fly then
+  if not flyVelocity or not flyVelocity.Parent then beginFly() end
+  if flyVelocity and flyGyro and workspace.CurrentCamera then
+   local cam=workspace.CurrentCamera;local d=Vector3.zero
+   if UIS:IsKeyDown(Enum.KeyCode.W) then d=d+cam.CFrame.LookVector end
+   if UIS:IsKeyDown(Enum.KeyCode.S) then d=d-cam.CFrame.LookVector end
+   if UIS:IsKeyDown(Enum.KeyCode.A) then d=d-cam.CFrame.RightVector end
+   if UIS:IsKeyDown(Enum.KeyCode.D) then d=d+cam.CFrame.RightVector end
+   if UIS:IsKeyDown(Enum.KeyCode.E) then d=d+Vector3.yAxis end
+   if UIS:IsKeyDown(Enum.KeyCode.Q) then d=d-Vector3.yAxis end
+   flyVelocity.Velocity=d.Magnitude>.01 and d.Unit*state.FlySpeed or Vector3.zero
+   flyGyro.CFrame=cam.CFrame
+  end
+ end
+end)
+local visualsElapsed=0
+track(RunService.RenderStepped,function(dt)
+ if not live then return end
+ updateAim()
+ if state.SkeletonESP or state.BoxESP then
+  for other,rec in pairs(playerRecords) do
+   if rec.character and rec.character.Parent then updateSkeletonAndBox(other,rec) end
+  end
+ end
+ visualsElapsed=visualsElapsed+dt
+ if visualsElapsed>.15 then
+  visualsElapsed=0
+  updateVisuals()
+ end
+end)
+local function scanPumpkins()
+ if pumpkinScanStarted then return end
+ pumpkinScanStarted=true
+ task.spawn(function()
+  local count=0
+  for i,item in ipairs(workspace:GetDescendants()) do
+   if not live then break end
+   if state.PumpkinESP and count<65 and
+     (item:IsA("BasePart") or item:IsA("Model")) and
+     string.find(item.Name:lower(),"pumpkin",1,true) then
+    if not pumpkinRecords[item] then
+     pumpkinRecords[item]=make("Highlight",item,{Name="OX1DE_v5_Pumpkin",
+      Adornee=item,FillTransparency=.85,OutlineColor=C.white,
+      OutlineTransparency=.12,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop})
+     count=count+1
+    end
+   end
+   if i%250==0 then task.wait() end
+  end
+ end)
+end
+local function updatePumpkins()
+ if state.PumpkinESP then scanPumpkins() end
+ for obj,hi in pairs(pumpkinRecords) do
+  if not obj.Parent or not hi.Parent then
+   if hi.Parent then hi:Destroy() end
+   pumpkinRecords[obj]=nil
+  else hi.Enabled=state.PumpkinESP end
+ end
+end
+
 local main=corner(make("CanvasGroup",gui,{
  Name="MainWindow",AnchorPoint=Vector2.new(0,.5),
  Position=UDim2.new(0,18,.5,0),Size=UDim2.fromOffset(930,610),
@@ -205,7 +534,7 @@ refreshScale(false)
 local header=make("Frame",main,{Size=UDim2.new(1,0,0,70),BackgroundColor3=C.panel,BorderSizePixel=0})
 local headTitle=label(header,"▢  OX1DE Hub",24,C.white,true)
 headTitle.Position=UDim2.fromOffset(24,15);headTitle.Size=UDim2.fromOffset(320,40)
-local version=label(header,"v5.1  UI",11,C.gray,true)
+local version=label(header,"v5.2  FULL",11,C.gray,true)
 version.Position=UDim2.fromOffset(325,22);version.Size=UDim2.fromOffset(110,28)
 local langButton=corner(make("TextButton",header,{Position=UDim2.new(1,-112,0,17),Size=UDim2.fromOffset(49,34),BackgroundColor3=C.card,Text=state.Language,TextColor3=C.white,TextSize=13,Font=Enum.Font.GothamBold,AutoButtonColor=false}),9)
 outline(langButton)
@@ -268,6 +597,9 @@ local function toggle(name,desc,key,callback)
  track(b.MouseButton1Click,function()
   state[key]=not state[key]
   if callback then callback(state[key]) end
+  if key=="Fly" or key=="Noclip" then updateGameplayState() end
+  if key=="PumpkinESP" then updatePumpkins() end
+  if key=="AllESP" then updatePumpkins() end
   paint();save()
  end,true)
  paint()
@@ -309,6 +641,7 @@ local function slider(name,desc,key,min,max,dec,callback)
   knob.Position=UDim2.fromScale(percent,.5)
   val.Text=string.format("%."..dec.."f",state[key])
   if callback then callback() end
+  if persist and (key=="WalkSpeed" or key=="JumpPower") then updateMovement() end
   if persist then save() end
  end
  local function fromX(x) set(min+(max-min)*math.clamp((x-trackbar.AbsolutePosition.X)/math.max(1,trackbar.AbsoluteSize.X),0,1),true) end
@@ -386,6 +719,7 @@ drawPage=function(page)
   group("ESP Control")
   local function allSwitch(on)
    for _,key in ipairs({"NameESP","UsernameESP","DistanceESP","WeaponESP","SkeletonESP","OutlineESP","BoxESP","HealthBar","PumpkinESP"}) do state[key]=on end
+   updatePumpkins()
   end
   toggle("All ESP","Toggle visual preferences together","AllESP",allSwitch)
   toggle("Name ESP","Display name preference","NameESP")
@@ -502,6 +836,7 @@ track(UIS.InputBegan,function(input,processed)
  for key,bound in pairs(binds) do
   if input.KeyCode.Name==bound then
    state[key]=not state[key]
+   if key=="Fly" or key=="Noclip" then updateGameplayState() end
    save();drawPage(currentPage)
    return
   end
@@ -538,6 +873,9 @@ local function cleanup()
  if not live then return end
  live=false
  save()
+ stopFly();restoreCollision()
+ for other in pairs(playerRecords) do removeRecord(other) end
+ for obj,hi in pairs(pumpkinRecords) do if hi.Parent then hi:Destroy() end end
  clearPage()
  for _,c in ipairs(connections) do c:Disconnect() end
  gui:Destroy()
