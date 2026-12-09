@@ -669,6 +669,7 @@ local function slider(name,desc,key,min,max,dec,callback)
  set(state[key],false)
 end
 local applyTheme
+local drawPage
 local function choice(name,desc,key,choices)
  local r=row(name,desc,54)
  local holder=corner(make("Frame",r,{
@@ -713,7 +714,6 @@ local descriptions={
  Combat="Aim settings · precise control",
  Setting="Interface, binds and configuration"
 }
-local drawPage
 local currentPage="Combat"
 drawPage=function(page)
  currentPage=page
