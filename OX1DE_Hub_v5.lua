@@ -65,11 +65,11 @@ readSaved()
 for _,k in ipairs({"Aim","AllESP","Fly","Noclip"}) do state[k]=false end
 state.MenuSize=math.clamp(math.floor(state.MenuSize),0,23)
 -- Upgrade old tiny scale from v5 preview; afterwards user may select any size.
-if state.MenuSize==7 then state.MenuSize=15 end
+if state.MenuSize==7 and not (type(ENV.OX1DE_V5_CONFIG)=="table" and ENV.OX1DE_V5_CONFIG.formatVersion==2) then state.MenuSize=15 end
 if state.Language~="RU" and state.Language~="EN" then state.Language="RU" end
 state.FOVRadius=math.clamp(state.FOVRadius,40,350)
 local function save()
- local data={state={},binds={}}
+ local data={state={},binds={},formatVersion=2}
  for k,v in pairs(state) do data.state[k]=v end
  for k,v in pairs(binds) do data.binds[k]=v end
  ENV.OX1DE_V5_CONFIG=data
@@ -317,6 +317,7 @@ local function slider(name,desc,key,min,max,dec,callback)
  track(UIS.InputEnded,function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 then drag=false end end,true)
  set(state[key],false)
 end
+local applyTheme
 local function choice(name,desc,key,choices)
  local r=row(name,desc,54)
  local holder=corner(make("Frame",r,{
@@ -337,7 +338,11 @@ local function choice(name,desc,key,choices)
    BackgroundColor3=C.card,Text=tr(opt),TextSize=12,Font=Enum.Font.GothamBold,
    TextColor3=C.gray,AutoButtonColor=false
   }),7)
-  track(b.MouseButton1Click,function() state[key]=opt;colorButtons();save()end,true)
+  track(b.MouseButton1Click,function()
+   state[key]=opt
+   if key=="Theme" and applyTheme then applyTheme() end
+   colorButtons();save()
+  end,true)
  end
  colorButtons()
 end
@@ -432,6 +437,31 @@ drawPage=function(page)
   track(reset.MouseButton1Click,function()resetState();drawPage("Setting")end,true)
  end
 end
+applyTheme=function()
+ local light=state.Theme=="Light"
+ C.bg=light and Color3.fromRGB(231,233,238) or Color3.fromRGB(11,12,15)
+ C.panel=light and Color3.fromRGB(244,245,249) or Color3.fromRGB(19,20,24)
+ C.card=light and Color3.fromRGB(220,223,230) or Color3.fromRGB(30,31,36)
+ C.hover=light and Color3.fromRGB(210,215,224) or Color3.fromRGB(42,44,51)
+ C.border=light and Color3.fromRGB(170,175,187) or Color3.fromRGB(73,76,84)
+ C.white=light and Color3.fromRGB(28,31,40) or Color3.fromRGB(248,248,251)
+ C.gray=light and Color3.fromRGB(93,98,110) or Color3.fromRGB(158,161,170)
+ main.BackgroundColor3=C.bg
+ header.BackgroundColor3=C.panel
+ left.BackgroundColor3=C.panel
+ headTitle.TextColor3=C.white
+ version.TextColor3=C.gray
+ heading.TextColor3=C.white
+ sub.TextColor3=C.gray
+ langButton.TextColor3=C.white
+ langButton.BackgroundColor3=C.card
+ close.TextColor3=C.white
+ close.BackgroundColor3=C.card
+ cap.TextColor3=C.gray
+ footer.TextColor3=C.gray
+ for _,b in pairs(navButtons) do b.BackgroundColor3=C.card end
+ if drawPage then drawPage(currentPage or "Combat") end
+end
 for i,name in ipairs({"Player","Visual","Combat","Setting"}) do
  local b=corner(make("TextButton",left,{
   Position=UDim2.fromOffset(16,55+(i-1)*64),Size=UDim2.fromOffset(186,55),
@@ -467,6 +497,14 @@ track(UIS.InputBegan,function(input,processed)
  if input.UserInputType==Enum.UserInputType.Keyboard and input.KeyCode==Enum.KeyCode.RightShift then
   setOpen(not isOpen)
   return
+ end
+ if processed or not isOpen or input.UserInputType~=Enum.UserInputType.Keyboard then return end
+ for key,bound in pairs(binds) do
+  if input.KeyCode.Name==bound then
+   state[key]=not state[key]
+   save();drawPage(currentPage)
+   return
+  end
  end
 end)
 -- Drag from title bar
@@ -505,6 +543,7 @@ local function cleanup()
  gui:Destroy()
 end
 ENV.OX1DE_V5_CLEANUP=cleanup
+applyTheme()
 drawPage("Combat")
 updateOverlay()
 main.BackgroundTransparency=1-state.BackgroundOpacity
