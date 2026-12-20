@@ -25,7 +25,7 @@ local defaults={
  AllESP=false,NameESP=false,UsernameESP=false,DistanceESP=false,WeaponESP=false,
  SkeletonESP=false,OutlineESP=false,BoxESP=false,HealthBar=false,PumpkinESP=false,
  TeamCheck=false,Aim=false,VisibilityCheck=true,PlayerCheck=true,
- TargetPart="Head",AimSpeed=0.35,FOV=false,FOVRadius=120,
+ TargetPart="Head",AimSpeed=0.35,FOV=false,FOVRadius=180,
  Crosshair=false,CrosshairSize=18,Fly=false,FlySpeed=40,Noclip=false,
  WalkSpeed=16,JumpPower=50,TextSize=13,EspOpacity=1,MaxDistance=300,
  MenuSize=15,Language="RU",Theme="Dark",BackgroundOpacity=1,Animations=true,
@@ -226,7 +226,8 @@ end
 local function ensureRecord(other)
  local ch=other.Character
  local hum=ch and ch:FindFirstChildOfClass("Humanoid")
- local hd=ch and ch:FindFirstChild("Head")
+ local hd=ch and (ch:FindFirstChild("Head",true) or ch:FindFirstChild("HumanoidRootPart",true))
+ if hd and not hd:IsA("BasePart") then hd=nil end
  if not ch or not hd or not hum or hum.Health<=0 then removeRecord(other);return nil end
  local rec=playerRecords[other]
  if rec and rec.character~=ch then removeRecord(other);rec=nil end
@@ -268,7 +269,7 @@ local function updateSkeletonAndBox(other,rec)
  local cam=workspace.CurrentCamera
  if not cam then return end
  local ch=rec.character
- local root=ch:FindFirstChild("HumanoidRootPart")
+ local root=ch:FindFirstChild("HumanoidRootPart",true) or ch.PrimaryPart
  local origin=actorRoot()
  local distance=(root and origin) and (root.Position-origin.Position).Magnitude or math.huge
  local position,visible=root and cam:WorldToViewportPoint(root.Position) or nil,false
@@ -328,7 +329,7 @@ local function updateVisuals()
   if other~=player then
    local rec=ensureRecord(other)
    if rec then
-    local root=rec.character:FindFirstChild("HumanoidRootPart")
+    local root=rec.character:FindFirstChild("HumanoidRootPart",true) or rec.character.PrimaryPart
     local dist=(root and from and (root.Position-from.Position).Magnitude) or math.huge
     local within=dist<=state.MaxDistance
     rec.bill.Enabled=within and (state.NameESP or state.UsernameESP)
@@ -379,10 +380,22 @@ local function visibleTarget(part,ch)
  local hit=workspace:Raycast(origin,ray,params)
  return not hit or hit.Instance:IsDescendantOf(ch)
 end
+local function characterPart(ch,names)
+ if not ch then return nil end
+ for _,name in ipairs(names) do
+  local part=ch:FindFirstChild(name,true)
+  if part and part:IsA("BasePart") then return part end
+ end
+ return nil
+end
 local function targetPart(ch)
- if state.TargetPart=="Legs" then return ch:FindFirstChild("LeftFoot") or ch:FindFirstChild("Left Leg") or ch:FindFirstChild("LeftLowerLeg") end
- if state.TargetPart=="Body" then return ch:FindFirstChild("UpperTorso") or ch:FindFirstChild("Torso") or ch:FindFirstChild("HumanoidRootPart") end
- return ch:FindFirstChild("Head")
+ if not ch then return nil end
+ if state.TargetPart=="Legs" then
+  return characterPart(ch,{"LeftFoot","RightFoot","Left Leg","Right Leg","LeftLowerLeg","RightLowerLeg","LowerLeg","Foot","HumanoidRootPart"})
+ elseif state.TargetPart=="Body" then
+  return characterPart(ch,{"UpperTorso","Torso","LowerTorso","Body","HumanoidRootPart","Head"})
+ end
+ return characterPart(ch,{"Head","head","HumanoidRootPart","UpperTorso","Torso"})
 end
 local function updateAim()
  if not state.Aim then return end
@@ -554,7 +567,7 @@ refreshScale(false)
 local header=make("Frame",main,{Size=UDim2.new(1,0,0,70),BackgroundColor3=C.panel,BorderSizePixel=0})
 local headTitle=label(header,"▢  OX1DE Hub",24,C.white,true)
 headTitle.Position=UDim2.fromOffset(24,15);headTitle.Size=UDim2.fromOffset(320,40)
-local version=label(header,"v5.2  FULL",11,C.gray,true)
+local version=label(header,"v5.3  FIX",11,C.gray,true)
 version.Position=UDim2.fromOffset(325,22);version.Size=UDim2.fromOffset(110,28)
 local langButton=corner(make("TextButton",header,{Position=UDim2.new(1,-112,0,17),Size=UDim2.fromOffset(49,34),BackgroundColor3=C.card,Text=state.Language,TextColor3=C.white,TextSize=13,Font=Enum.Font.GothamBold,AutoButtonColor=false}),9)
 outline(langButton)
